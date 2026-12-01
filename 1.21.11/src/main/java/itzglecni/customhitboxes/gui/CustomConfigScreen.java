@@ -3,8 +3,11 @@ package itzglecni.customhitboxes.gui;
 import itzglecni.customhitboxes.CustomHitboxes;
 
 import itzglecni.customhitboxes.config.ConfigManager;
+import itzglecni.customhitboxes.config.HitboxSection;
 import itzglecni.customhitboxes.config.ModConfig;
+import itzglecni.customhitboxes.config.PresetManager;
 import itzglecni.customhitboxes.config.TeamNames;
+import itzglecni.customhitboxes.filter.EntityFilter;
 import net.minecraft.client.gui.widget.TextFieldWidget;
 import net.minecraft.client.gui.PlayerSkinDrawer;
 import net.minecraft.client.input.KeyInput;
@@ -36,6 +39,7 @@ import java.util.function.Supplier;
 public class CustomConfigScreen extends Screen {
     private enum Tab {
         TOGGLES("Toggles", "Turn features on or off"),
+        HITBOXES("Hitboxes", "Choose which hitboxes show"),
         SIZING("Sizing", "Line widths and distance rules"),
         COLORS("Colors", "Hitbox colors and rainbow effects"),
         PLAYERS("Players", "Teammates and player highlights");
@@ -77,10 +81,10 @@ public class CustomConfigScreen extends Screen {
     private static final int TEAM_RED = 0xFFFF6B6B;
     private static final int TEAM_BLUE = 0xFF6BA8FF;
     private static final int ONLINE = 0xFF4ADE80;
-    private static final String TEAM_COLOR_INFO = "Team Color gives your teammates their own hitbox color. "
+    private static final String TEAM_COLOR_INFO = "Gives your teammates their own hitbox color. "
         + "Add players by name here, or use /hbteam in chat.";
-    private static final String RAINBOW_PLAYERS_INFO = "Rainbow Players picks who gets rainbow hitbox colors. "
-        + "Leave the list empty to give everyone rainbow colors. Turn rainbow on for a color in the Colors tab.";
+    private static final String RAINBOW_PLAYERS_INFO = "The players on this list always get a rainbow hitbox. "
+        + "Everyone else keeps their normal color.";
 
     private final Screen parent;
     private final ModConfig working;
@@ -113,6 +117,21 @@ public class CustomConfigScreen extends Screen {
     private String lastCompletionPrefix = "";
     private int completionIndex = -1;
     private final Map<String, ProfileComponent> skinProfiles = new HashMap<>();
+
+    // Hitboxes tab search.
+    private TextFieldWidget searchField;
+    private String searchQuery = "";
+
+    // Presets: the popup in the bottom-left corner of the sidebar.
+    private enum PresetMode { LIST, NAME_NEW, NAME_RENAME, CONFIRM_SWITCH, CONFIRM_DELETE }
+    private boolean presetsOpen;
+    private PresetMode presetMode = PresetMode.LIST;
+    private TextFieldWidget presetField;
+    private String presetError;
+    private String presetTarget = "";
+    private float presetScroll;
+    // The preset the settings on screen came from ("" = none). Saved with the main Save button.
+    private String activePreset = PresetManager.active();
 
     public CustomConfigScreen(Screen parent) {
         super(Text.literal("Hitbox Plus"));
@@ -160,7 +179,20 @@ public class CustomConfigScreen extends Screen {
     }
 
     private int viewTop() {
-        return panelY() + 38;
+        // The Hitboxes tab has its search box above the list.
+        return panelY() + 38 + (tab == Tab.HITBOXES ? 24 : 0);
+    }
+
+    private int[] searchBounds() {
+        return new int[]{contentX(), panelY() + 37, contentW(), 18};
+    }
+
+    private int[] presetButtonBounds() {
+        return new int[]{panelX() + 6, panelY() + panelH() - 28, sidebarW() - 12, 20};
+    }
+
+    private String resetLabel() {
+        return tab == Tab.HITBOXES ? "Reset All" : "Reset Tab";
     }
 
     private int viewBottom() {
@@ -189,7 +221,7 @@ public class CustomConfigScreen extends Screen {
     }
 
     private int[] resetBounds() {
-        int w = this.textRenderer.getWidth("Reset Tab") + 14;
+        int w = this.textRenderer.getWidth(resetLabel()) + 14;
         int available = cancelBounds()[0] - contentX() - 4;
         return new int[]{contentX(), footerTop() + 6, Math.min(w, Math.max(20, available)), 18};
     }
@@ -200,6 +232,7 @@ public class CustomConfigScreen extends Screen {
         rows.clear();
         switch (tab) {
             case TOGGLES -> buildToggleRows();
+            case HITBOXES -> buildHitboxRows();
             case SIZING -> buildSizingRows();
             case COLORS -> buildColorRows();
             case PLAYERS -> {
@@ -215,14 +248,8 @@ public class CustomConfigScreen extends Screen {
     private void buildToggleRows() {
         rows.add(new ToggleRow("Mod Enabled", "Master toggle for the whole mod.",
             () -> working.enabled, v -> working.enabled = v));
-        rows.add(new ToggleRow("Config Hotkey", "Press O in-game to open this screen instantly.",
+        rows.add(new ToggleRow("Config Hotkey", hotkeyDescription(),
             () -> working.openConfigHotkeyEnabled, v -> working.openConfigHotkeyEnabled = v));
-        rows.add(new ToggleRow("Elytra Players Only", "Only show player hitboxes when that player has an Elytra equipped.",
-            () -> working.renderOnlyWhenElytraEquipped, v -> working.renderOnlyWhenElytraEquipped = v));
-        rows.add(new ToggleRow("Render Projectiles", "Show hitboxes for arrows, pearls, wind charges and more.",
-            () -> working.renderProjectiles, v -> working.renderProjectiles = v));
-        rows.add(new ToggleRow("Players + Projectiles Only", "Hide mob and animal hitboxes, keep players and projectiles.",
-            () -> working.renderEntities, v -> working.renderEntities = v));
         rows.add(new ToggleRow("Looking Direction Line", "Draw a line showing where each entity is facing.",
             () -> working.lookingDirection, v -> working.lookingDirection = v));
         rows.add(new ToggleRow("Render Hitbox Box", "Show the hitbox box (players only).",
@@ -237,10 +264,74 @@ public class CustomConfigScreen extends Screen {
             () -> working.hoverColorHitbox, v -> working.hoverColorHitbox = v));
         rows.add(new ToggleRow("Hurt Color", "Flash the Hit Color (Colors tab) after you damage an entity.",
             () -> working.hitColorHitbox, v -> working.hitColorHitbox = v));
-        rows.add(new ToggleRow("Hide Firework Hitbox", "Do not render hitboxes for fireworks.",
-            () -> working.noFireworkHitbox, v -> working.noFireworkHitbox = v));
         rows.add(new ToggleRow("Hide Stuck Arrows", "Skip hitboxes for arrows that landed and are no longer flying.",
             () -> working.noStuckArrows, v -> working.noStuckArrows = v));
+    }
+
+    // Uses the key the player actually bound, not the default O.
+    private static String hotkeyDescription() {
+        String key = CustomHitboxes.openConfigKeyName();
+        return key == null
+            ? "Open this screen with a hotkey. Set one in Controls first."
+            : "Press " + key + " in-game to open this screen instantly.";
+    }
+
+    private void buildHitboxRows() {
+        String query = searchQuery == null ? "" : searchQuery.trim();
+        boolean searching = !FuzzySearch.simplify(query).isEmpty();
+
+        List<ToggleRow> special = new ArrayList<>();
+        special.add(new ToggleRow("Players + Projectiles Only", "Hide every other hitbox, keep players and projectiles.",
+            () -> working.renderEntities, v -> working.renderEntities = v));
+        special.add(new ToggleRow("Elytra Players Only", "Only show player hitboxes when that player has an Elytra equipped.",
+            () -> working.renderOnlyWhenElytraEquipped, v -> working.renderOnlyWhenElytraEquipped = v));
+        special.add(new ToggleRow("Only Hostile Mobs", "Hide passive and neutral mobs, keep monsters.",
+            () -> working.onlyHostileMobs, v -> working.onlyHostileMobs = v));
+        List<ToggleRow> specialShown = new ArrayList<>();
+        boolean specialTitleMatch = searching && FuzzySearch.score(query, "Special") >= 700;
+        for (ToggleRow row : special) {
+            if (!searching || specialTitleMatch || FuzzySearch.score(query, row.label) > 0) {
+                specialShown.add(row);
+            }
+        }
+        if (!specialShown.isEmpty()) {
+            rows.add(new HitboxSectionRow(null));
+            rows.addAll(specialShown);
+        }
+
+        boolean any = !specialShown.isEmpty();
+        for (HitboxSection section : HitboxSection.values()) {
+            boolean titleMatch = searching && FuzzySearch.score(query, section.title) >= 700;
+            List<EntityFilter.Entry> shown = new ArrayList<>();
+            Map<EntityFilter.Entry, Integer> scores = new HashMap<>();
+            for (EntityFilter.Entry entry : EntityFilter.entries()) {
+                if (entry.section() != section) {
+                    continue;
+                }
+                int score = searching
+                    ? Math.max(FuzzySearch.score(query, entry.name()), FuzzySearch.score(query, entry.id().substring(entry.id().indexOf(':') + 1)))
+                    : 1;
+                if (!searching || titleMatch || score > 0) {
+                    shown.add(entry);
+                    scores.put(entry, score);
+                }
+            }
+            if (shown.isEmpty()) {
+                continue;
+            }
+            if (searching && !titleMatch) {
+                shown.sort(Comparator.comparing((EntityFilter.Entry e) -> -scores.get(e))
+                    .thenComparing(e -> e.name().toLowerCase(Locale.ROOT)));
+            }
+            any = true;
+            rows.add(new HitboxSectionRow(section));
+            for (EntityFilter.Entry entry : shown) {
+                rows.add(new EntityRow(entry));
+            }
+        }
+        if (!any) {
+            rows.add(new InfoRow("No hitboxes match \"" + query + "\". Check the spelling or try fewer letters."));
+        }
     }
 
     private void buildSizingRows() {
@@ -310,13 +401,13 @@ public class CustomConfigScreen extends Screen {
     private void buildRainbowRows() {
         rows.add(new SectionRow("Player Names", true));
         if (rainbowNames.isEmpty()) {
-            rows.add(new InfoRow("No players yet. Everyone gets rainbow colors."));
+            rows.add(new InfoRow("No players yet. Click + to add someone."));
         } else {
             for (String name : rainbowNames) {
                 rows.add(new NameRow(name, rainbowNames));
             }
         }
-        rows.add(new InfoRow("Turn rainbow on in the Colors tab to see it."));
+        rows.add(new InfoRow("These players always have a rainbow hitbox. To make everyone rainbow, turn rainbow on for Hitbox Main Color in the Colors tab."));
     }
 
     // The name list the open page edits.
@@ -367,17 +458,23 @@ public class CustomConfigScreen extends Screen {
         g.fill(px + sidebarW(), py, px + sidebarW() + 1, py + ph, HAIRLINE);
         g.drawStrokedRectangle(px, py, pw, ph, HAIRLINE);
 
-        // While the popup is open, nothing behind it reacts to the mouse.
-        int mx = addPopupOpen ? -10000 : mouseX;
-        int my = addPopupOpen ? -10000 : mouseY;
+        // While a popup is open, nothing behind it reacts to the mouse.
+        int mx = modalOpen() ? -10000 : mouseX;
+        int my = modalOpen() ? -10000 : mouseY;
         renderSidebar(g, mx, my);
         renderHeader(g, mx, my);
+        if (tab == Tab.HITBOXES) {
+            renderSearch(g, mx, my, delta);
+        }
         renderRows(g, mx, my);
         renderScrollbar(g, mx, my);
         renderFooter(g, mx, my);
 
         if (addPopupOpen) {
             renderAddPopup(g, mouseX, mouseY, delta);
+        }
+        if (presetsOpen) {
+            renderPresetsPopup(g, mouseX, mouseY, delta);
         }
 
         if (tooltipLines != null) {
@@ -413,6 +510,134 @@ public class CustomConfigScreen extends Screen {
             int textColor = active ? TEXT_MAIN : blend(TEXT_DIM, TEXT_MAIN, hover);
             g.drawTextWithShadow(this.textRenderer, tabs[i].label, b[0] + 22, b[1] + 7, textColor);
         }
+        renderPresetButton(g, mouseX, mouseY);
+    }
+
+    // Bottom-left corner: "Presets +" until one is saved, then the current preset's name.
+    private void renderPresetButton(DrawContext g, int mouseX, int mouseY) {
+        int[] b = presetButtonBounds();
+        boolean hovered = contains(b, mouseX, mouseY);
+        float hover = animate("btn:presets", hovered);
+        g.fill(b[0] + 2, b[1] - 5, b[0] + b[2] - 2, b[1] - 4, HAIRLINE);
+        pillFill(g, b[0], b[1], b[2], b[3], blend(SIDEBAR_BG, CARD, 0.4f + hover * 0.6f));
+        boolean none = PresetManager.presets().isEmpty();
+        String name = activePresetName();
+        int textX = b[0] + 8;
+        int maxW = b[2] - 24;
+        if (none || name.isEmpty()) {
+            textNS(g, none ? "Presets" : "No preset", textX, b[1] + 6, blend(TEXT_DIM, TEXT_MAIN, hover));
+        } else {
+            g.fill(textX, b[1] + 8, textX + 4, b[1] + 12, ACCENT);
+            String shown = trimmedDesc(name + (presetModified() ? " *" : ""), maxW - 8);
+            textNS(g, shown, textX + 8, b[1] + 6, blend(TEXT_MAIN, ACCENT_HOVER, hover));
+        }
+        // "+" when there are none yet, a small arrow once there are.
+        int ix = b[0] + b[2] - 12;
+        int iy = b[1] + 10;
+        int c = blend(TEXT_DIM, ACCENT, hover);
+        if (none) {
+            g.fill(ix - 3, iy, ix + 4, iy + 1, c);
+            g.fill(ix, iy - 3, ix + 1, iy + 4, c);
+        } else {
+            g.fill(ix - 2, iy - 2, ix + 3, iy - 1, c);
+            g.fill(ix - 1, iy - 1, ix + 2, iy, c);
+            g.fill(ix, iy, ix + 1, iy + 1, c);
+        }
+        if (hovered) {
+            if (none) {
+                tooltipText = "Save all your settings as a preset";
+            } else if (presetModified()) {
+                tooltipText = "Settings changed since " + name + " was saved. Click to update it or save a new one.";
+            } else {
+                tooltipText = "Switch, add or manage presets";
+            }
+        }
+    }
+
+    // Name of the current preset as saved ("" when none or it was deleted).
+    private String activePresetName() {
+        PresetManager.Preset preset = PresetManager.find(activePreset);
+        return preset == null ? "" : preset.name;
+    }
+
+    private boolean presetModified() {
+        PresetManager.Preset preset = PresetManager.find(activePreset);
+        return preset != null && !PresetManager.same(working, preset.settings);
+    }
+
+    private void renderSearch(DrawContext g, int mouseX, int mouseY, float delta) {
+        int[] b = searchBounds();
+        boolean focused = searchField != null && searchField.isFocused();
+        boolean hovered = contains(b, mouseX, mouseY);
+        float hover = animate("search", hovered || focused);
+        pillFill(g, b[0], b[1], b[2], b[3], blend(CARD, CARD_HOVER, hover));
+        if (focused) {
+            g.drawStrokedRectangle(b[0], b[1], b[2], b[3], ACCENT);
+        }
+        // Magnifying glass.
+        int gx = b[0] + 7;
+        int gy = b[1] + 5;
+        int gc = focused ? ACCENT : TEXT_FAINT;
+        g.fill(gx + 1, gy, gx + 5, gy + 1, gc);
+        g.fill(gx, gy + 1, gx + 1, gy + 5, gc);
+        g.fill(gx + 5, gy + 1, gx + 6, gy + 5, gc);
+        g.fill(gx + 1, gy + 5, gx + 5, gy + 6, gc);
+        g.fill(gx + 5, gy + 6, gx + 6, gy + 7, gc);
+        g.fill(gx + 6, gy + 7, gx + 7, gy + 8, gc);
+        if (searchField != null) {
+            searchField.render(g, mouseX, mouseY, delta);
+        }
+        if (searchQuery != null && !searchQuery.isEmpty()) {
+            int[] clear = searchClearBounds();
+            boolean over = contains(clear, mouseX, mouseY);
+            int c = over ? TEXT_MAIN : TEXT_FAINT;
+            for (int i = 0; i < 5; i++) {
+                g.fill(clear[0] + 3 + i, clear[1] + 3 + i, clear[0] + 4 + i, clear[1] + 4 + i, c);
+                g.fill(clear[0] + 7 - i, clear[1] + 3 + i, clear[0] + 8 - i, clear[1] + 4 + i, c);
+            }
+            if (over) {
+                tooltipText = "Clear search";
+            }
+        }
+    }
+
+    private int[] searchClearBounds() {
+        int[] b = searchBounds();
+        return new int[]{b[0] + b[2] - 15, b[1] + 4, 11, 11};
+    }
+
+    private void createSearchField() {
+        if (searchField != null) {
+            remove(searchField);
+        }
+        int[] b = searchBounds();
+        searchField = new TextFieldWidget(this.textRenderer, b[0] + 20, b[1] + 5, b[2] - 40, 10, Text.literal("Search hitboxes"));
+        searchField.setDrawsBackground(false);
+        searchField.setMaxLength(48);
+        searchField.setEditableColor(TEXT_MAIN);
+        searchField.setTextShadow(false);
+        searchField.setPlaceholder(Text.literal("Search hitboxes..."));
+        searchField.setText(searchQuery == null ? "" : searchQuery);
+        searchField.setChangedListener(text -> {
+            if (!text.equals(searchQuery)) {
+                searchQuery = text;
+                scroll = 0.0f;
+                scrollTarget = 0.0f;
+                rebuildRows();
+            }
+        });
+        // addWidget (not addRenderableWidget): renderSearch draws it on its own background.
+        addSelectableChild(searchField);
+    }
+
+    private void removeSearchField() {
+        if (searchField != null) {
+            remove(searchField);
+            if (getFocused() == searchField) {
+                setFocused(null);
+            }
+        }
+        searchField = null;
     }
 
     private void renderNavIcon(DrawContext g, Tab icon, int x, int y, int color) {
@@ -435,6 +660,22 @@ public class CustomConfigScreen extends Screen {
                 g.fill(x + 5, y, x + 9, y + 4, lit ? 0xFF6BFF8A : color);
                 g.fill(x, y + 5, x + 4, y + 9, lit ? 0xFF6BA8FF : color);
                 g.fill(x + 5, y + 5, x + 9, y + 9, lit ? 0xFFFFD96B : color);
+            }
+            case HITBOXES -> {
+                // A wireframe box: front square with a back square offset up and right.
+                int back = blend(color, SIDEBAR_BG, 0.45f);
+                g.fill(x + 3, y - 1, x + 10, y, back);
+                g.fill(x + 9, y - 1, x + 10, y + 6, back);
+                g.fill(x, y + 2, x + 7, y + 3, color);
+                g.fill(x, y + 8, x + 7, y + 9, color);
+                g.fill(x, y + 2, x + 1, y + 9, color);
+                g.fill(x + 6, y + 2, x + 7, y + 9, color);
+                g.fill(x + 1, y + 1, x + 2, y + 2, back);
+                g.fill(x + 2, y, x + 3, y + 1, back);
+                g.fill(x + 7, y + 1, x + 8, y + 2, back);
+                g.fill(x + 8, y, x + 9, y + 1, back);
+                g.fill(x + 7, y + 7, x + 8, y + 8, back);
+                g.fill(x + 8, y + 6, x + 9, y + 7, back);
             }
             case PLAYERS -> {
                 // Two players side by side: red behind, blue in front. Grey like the other icons until the tab is open.
@@ -563,6 +804,9 @@ public class CustomConfigScreen extends Screen {
 
     private void renderFooter(DrawContext g, int mouseX, int mouseY) {
         int left = panelX() + sidebarW() + 1;
+        // Opaque footer band: mask any scrolled row content below the viewport so it can never
+        // bleed into the Reset/Cancel/Save controls (keeps the fixed footer cleanly separated).
+        g.fill(left, viewBottom(), panelX() + panelW(), panelY() + panelH(), PANEL_BG);
         g.fill(left, footerTop(), panelX() + panelW(), footerTop() + 1, HAIRLINE);
 
         int[] save = saveBounds();
@@ -583,18 +827,33 @@ public class CustomConfigScreen extends Screen {
         if (resetHover > 0.02f) {
             pillFill(g, reset[0], reset[1], reset[2], reset[3], blend(PANEL_BG, CARD, resetHover));
         }
-        centeredNS(g, "Reset Tab", reset[0] + reset[2] / 2, reset[1] + 5, blend(TEXT_FAINT, DANGER_HOVER, resetHover));
+        centeredNS(g, resetLabel(), reset[0] + reset[2] / 2, reset[1] + 5, blend(TEXT_FAINT, DANGER_HOVER, resetHover));
         if (resetHovered) {
-            tooltipText = tab == Tab.PLAYERS
-                ? "Restore the Team Color settings. Player names stay."
-                : "Restore this tab's default settings";
+            tooltipText = switch (tab) {
+                case PLAYERS -> "Restore the Team Color settings. Player names stay.";
+                case HITBOXES -> "Restore every section, toggle and section color in this tab";
+                default -> "Restore this tab's default settings";
+            };
         }
     }
 
     // ===== Input =====
 
+    private boolean modalOpen() {
+        return addPopupOpen || presetsOpen;
+    }
+
     @Override
     public boolean mouseClicked(Click click, boolean doubled) {
+        if (presetsOpen) {
+            if (click.button() == 0 && presetsClick(click.x(), click.y())) {
+                return true;
+            }
+            if (presetField != null && contains(presetFieldBounds(), click.x(), click.y())) {
+                return super.mouseClicked(click, doubled);
+            }
+            return true;
+        }
         if (addPopupOpen) {
             if (click.button() == 0) {
                 if (contains(popupAddBounds(), click.x(), click.y())) {
@@ -621,6 +880,14 @@ public class CustomConfigScreen extends Screen {
     @Override
     public boolean keyPressed(KeyInput input) {
         int key = input.key();
+        if (presetsOpen) {
+            return presetsKey(input);
+        }
+        if (tab == Tab.HITBOXES && searchField != null && getFocused() == searchField
+            && key == GLFW.GLFW_KEY_ESCAPE && !searchField.getText().isEmpty()) {
+            searchField.setText("");
+            return true;
+        }
         if (addPopupOpen) {
             if (key == GLFW.GLFW_KEY_ESCAPE) {
                 closeAddPopup();
@@ -649,6 +916,17 @@ public class CustomConfigScreen extends Screen {
         if (addPopupOpen) {
             createAddField(addField != null ? addField.getText() : "");
         }
+        boolean searchFocused = searchField != null && getFocused() == searchField;
+        searchField = null;
+        if (tab == Tab.HITBOXES) {
+            createSearchField();
+            if (searchFocused && !modalOpen()) {
+                setFocused(searchField);
+            }
+        }
+        if (presetsOpen && presetField != null) {
+            createPresetField(presetField.getText());
+        }
     }
 
     private boolean handleLeftClick(double mx, double my) {
@@ -667,6 +945,28 @@ public class CustomConfigScreen extends Screen {
         if (tab == Tab.PLAYERS && page != SubPage.NONE && contains(backBounds(), mx, my)) {
             closePage();
             return true;
+        }
+
+        if (contains(presetButtonBounds(), mx, my)) {
+            playClick();
+            openPresets();
+            return true;
+        }
+
+        if (tab == Tab.HITBOXES) {
+            if (searchQuery != null && !searchQuery.isEmpty() && contains(searchClearBounds(), mx, my)) {
+                playClick();
+                searchField.setText("");
+                setFocused(searchField);
+                return true;
+            }
+            if (contains(searchBounds(), mx, my)) {
+                // Let the text box take the click (focus and cursor).
+                return false;
+            }
+            if (searchField != null && getFocused() == searchField) {
+                setFocused(null);
+            }
         }
 
         if (contains(saveBounds(), mx, my)) {
@@ -717,7 +1017,7 @@ public class CustomConfigScreen extends Screen {
 
     @Override
     public boolean mouseDragged(Click click, double dragX, double dragY) {
-        if (addPopupOpen) {
+        if (modalOpen()) {
             return super.mouseDragged(click, dragX, dragY);
         }
         if (draggedRow != null) {
@@ -748,6 +1048,11 @@ public class CustomConfigScreen extends Screen {
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double horizontalAmount, double verticalAmount) {
+        if (presetsOpen) {
+            int max = presetListMaxScroll();
+            presetScroll = MathHelper.clamp(presetScroll - (float) (verticalAmount * 20.0), 0.0f, max);
+            return true;
+        }
         if (addPopupOpen) {
             return true;
         }
@@ -771,18 +1076,30 @@ public class CustomConfigScreen extends Screen {
         draggedRow = null;
         draggingScrollbar = false;
         tabSwitchMillis = System.currentTimeMillis();
+        if (target == Tab.HITBOXES) {
+            createSearchField();
+            setFocused(searchField);
+        } else {
+            removeSearchField();
+        }
         rebuildRows();
     }
 
     private void resetCurrentTab() {
-        ModConfig defaults = new ModConfig();
+        ModConfig defaults = ModConfig.defaults();
         switch (tab) {
+            case HITBOXES -> {
+                working.resetSpecial();
+                for (HitboxSection section : HitboxSection.values()) {
+                    working.resetSection(section, EntityFilter.idsIn(section));
+                }
+                // Entities that are not in any list right now (from a removed mod) go back to shown.
+                working.hiddenEntities.clear();
+                working.hiddenEntities.addAll(defaults.hiddenEntities);
+            }
             case TOGGLES -> {
                 working.enabled = defaults.enabled;
                 working.openConfigHotkeyEnabled = defaults.openConfigHotkeyEnabled;
-                working.renderOnlyWhenElytraEquipped = defaults.renderOnlyWhenElytraEquipped;
-                working.renderProjectiles = defaults.renderProjectiles;
-                working.renderEntities = defaults.renderEntities;
                 working.lookingDirection = defaults.lookingDirection;
                 working.renderHitboxBox = defaults.renderHitboxBox;
                 working.removeDirectionArrow = defaults.removeDirectionArrow;
@@ -790,7 +1107,6 @@ public class CustomConfigScreen extends Screen {
                 working.selfHitbox = defaults.selfHitbox;
                 working.hoverColorHitbox = defaults.hoverColorHitbox;
                 working.hitColorHitbox = defaults.hitColorHitbox;
-                working.noFireworkHitbox = defaults.noFireworkHitbox;
                 working.noStuckArrows = defaults.noStuckArrows;
             }
             case SIZING -> {
@@ -833,6 +1149,7 @@ public class CustomConfigScreen extends Screen {
         live.copyFrom(working);
         live.normalize();
         ConfigManager.save();
+        PresetManager.setActive(activePresetName());
         close();
     }
 
@@ -1156,6 +1473,415 @@ public class CustomConfigScreen extends Screen {
             return DefaultSkinHelper.getSteve();
         }
     }
+
+    // ===== Presets popup =====
+
+    private static final int PRESET_ROW_H = 20;
+    private static final int PRESET_LIST_ROWS = 5;
+
+    private void openPresets() {
+        presetsOpen = true;
+        presetError = null;
+        presetScroll = 0.0f;
+        if (PresetManager.presets().isEmpty()) {
+            setPresetMode(PresetMode.NAME_NEW, "");
+        } else {
+            setPresetMode(PresetMode.LIST, "");
+        }
+    }
+
+    private void closePresets() {
+        if (presetField != null) {
+            remove(presetField);
+        }
+        presetField = null;
+        presetsOpen = false;
+        presetError = null;
+        setFocused(null);
+    }
+
+    private void setPresetMode(PresetMode mode, String target) {
+        presetMode = mode;
+        presetTarget = target;
+        presetError = null;
+        if (presetField != null) {
+            remove(presetField);
+            presetField = null;
+        }
+        if (mode == PresetMode.NAME_NEW) {
+            createPresetField("");
+        } else if (mode == PresetMode.NAME_RENAME) {
+            createPresetField(target);
+        } else {
+            setFocused(null);
+        }
+    }
+
+    private int[] presetsBounds() {
+        int w = Math.min(268, panelW() - 40);
+        int h = presetMode == PresetMode.LIST ? 46 + presetVisibleRows() * PRESET_ROW_H + 34 : 116;
+        return new int[]{(this.width - w) / 2, (this.height - h) / 2, w, h};
+    }
+
+    private int[] presetFieldBounds() {
+        int[] p = presetsBounds();
+        return new int[]{p[0] + 12, p[1] + 32, p[2] - 24, 18};
+    }
+
+    private int[] presetListBounds() {
+        int[] p = presetsBounds();
+        return new int[]{p[0] + 12, p[1] + 32, p[2] - 24, presetVisibleRows() * PRESET_ROW_H};
+    }
+
+    // The list grows with the number of presets, up to PRESET_LIST_ROWS, then scrolls.
+    private int presetVisibleRows() {
+        return MathHelper.clamp(PresetManager.presets().size(), 1, PRESET_LIST_ROWS);
+    }
+
+    private int presetListMaxScroll() {
+        return Math.max(0, PresetManager.presets().size() * PRESET_ROW_H - presetVisibleRows() * PRESET_ROW_H);
+    }
+
+    // Buttons along the bottom of the popup, right to left. Each is {x, y, w, h}.
+    private int[] presetButton(int indexFromRight, String label) {
+        int[] p = presetsBounds();
+        int x = p[0] + p[2] - 12;
+        int y = p[1] + p[3] - 26;
+        String[] labels = presetButtonLabels();
+        for (int i = 0; i <= indexFromRight && i < labels.length; i++) {
+            int w = Math.max(50, this.textRenderer.getWidth(labels[i]) + 16);
+            x -= w;
+            if (i == indexFromRight) {
+                return new int[]{x, y, w, 18};
+            }
+            x -= 6;
+        }
+        return new int[]{x, y, 0, 0};
+    }
+
+    // Right to left: the main action first.
+    private String[] presetButtonLabels() {
+        return switch (presetMode) {
+            case LIST -> presetModified()
+                ? new String[]{"Close", "Save as New", "Update"}
+                : new String[]{"Close", "Save as New"};
+            case NAME_NEW, NAME_RENAME -> new String[]{"Save", "Cancel"};
+            case CONFIRM_SWITCH -> new String[]{"Switch", "Cancel"};
+            case CONFIRM_DELETE -> new String[]{"Delete", "Cancel"};
+        };
+    }
+
+    private void createPresetField(String value) {
+        if (presetField != null) {
+            remove(presetField);
+        }
+        int[] box = presetFieldBounds();
+        presetField = new TextFieldWidget(this.textRenderer, box[0] + 6, box[1] + 5, box[2] - 12, 10, Text.literal("Preset name"));
+        presetField.setDrawsBackground(false);
+        presetField.setMaxLength(PresetManager.MAX_NAME_LENGTH);
+        presetField.setEditableColor(TEXT_MAIN);
+        presetField.setTextShadow(false);
+        presetField.setPlaceholder(Text.literal("PvP, Survival, Clean..."));
+        presetField.setText(value);
+        presetField.setChangedListener(text -> presetError = null);
+        // Drawn by the popup itself, on top of everything.
+        addSelectableChild(presetField);
+        setFocused(presetField);
+    }
+
+    private void renderPresetsPopup(DrawContext g, int mouseX, int mouseY, float delta) {
+        g.fill(0, 0, this.width, this.height, 0x99000000);
+        int[] p = presetsBounds();
+        g.fill(p[0] + 3, p[1] + 3, p[0] + p[2] + 3, p[1] + p[3] + 3, PANEL_SHADOW);
+        roundedFill(g, p[0], p[1], p[2], p[3], 4, PANEL_BG);
+        g.drawStrokedRectangle(p[0], p[1], p[2], p[3], HAIRLINE);
+
+        String title = switch (presetMode) {
+            case LIST -> "Presets";
+            case NAME_NEW -> "Save Preset";
+            case NAME_RENAME -> "Rename Preset";
+            case CONFIRM_SWITCH -> "Switch Preset?";
+            case CONFIRM_DELETE -> "Delete Preset?";
+        };
+        g.drawTextWithShadow(this.textRenderer, title, p[0] + 12, p[1] + 10, TEXT_MAIN);
+        g.fill(p[0] + 12, p[1] + 21, p[0] + 30, p[1] + 23, presetMode == PresetMode.CONFIRM_DELETE ? DANGER : ACCENT);
+
+        switch (presetMode) {
+            case LIST -> renderPresetList(g, mouseX, mouseY);
+            case NAME_NEW, NAME_RENAME -> {
+                int[] box = presetFieldBounds();
+                g.fill(box[0], box[1], box[0] + box[2], box[1] + box[3], CARD);
+                g.drawStrokedRectangle(box[0], box[1], box[2], box[3], presetField != null && presetField.isFocused() ? ACCENT : HAIRLINE);
+                if (presetField != null) {
+                    presetField.render(g, mouseX, mouseY, delta);
+                }
+                String hint = presetMode == PresetMode.NAME_NEW
+                    ? "Saves every setting in every tab."
+                    : "Pick a new name for " + presetTarget + ".";
+                textNS(g, trimmedDesc(hint, p[2] - 24), p[0] + 12, box[1] + 24, TEXT_FAINT);
+                if (presetError != null) {
+                    textNS(g, trimmedDesc(presetError, p[2] - 24), p[0] + 12, box[1] + 36, DANGER);
+                }
+            }
+            case CONFIRM_SWITCH, CONFIRM_DELETE -> {
+                String message;
+                if (presetMode == PresetMode.CONFIRM_DELETE) {
+                    message = presetTarget + " will be deleted. Your current settings stay as they are.";
+                } else if (!activePresetName().isEmpty()) {
+                    message = "Your changes to " + activePresetName() + " are not saved in it yet. Switch to "
+                        + presetTarget + " anyway?";
+                } else {
+                    message = "Your current settings are not saved in a preset. Switch to " + presetTarget + " anyway?";
+                }
+                List<OrderedText> lines = this.textRenderer.wrapLines(Text.literal(message), p[2] - 24);
+                for (int i = 0; i < lines.size() && i < 4; i++) {
+                    g.drawText(this.textRenderer, lines.get(i), p[0] + 12, p[1] + 34 + i * 11, TEXT_DIM, false);
+                }
+            }
+        }
+
+        String[] labels = presetButtonLabels();
+        for (int i = 0; i < labels.length; i++) {
+            int[] b = presetButton(i, labels[i]);
+            boolean hovered = contains(b, mouseX, mouseY);
+            float hover = animate("preset-btn:" + presetMode + ":" + labels[i], hovered);
+            boolean primary = i == 0 && presetMode != PresetMode.LIST;
+            boolean danger = primary && presetMode == PresetMode.CONFIRM_DELETE;
+            int fill = danger ? blend(DANGER, DANGER_HOVER, hover)
+                : primary ? blend(ACCENT, ACCENT_HOVER, hover)
+                : blend(CARD, CARD_HOVER, hover);
+            int text = primary ? ON_ACCENT : blend(TEXT_DIM, TEXT_MAIN, hover);
+            pillFill(g, b[0], b[1], b[2], b[3], fill);
+            centeredNS(g, labels[i], b[0] + b[2] / 2, b[1] + 5, text);
+            if (hovered && presetMode == PresetMode.LIST) {
+                if (labels[i].equals("Update")) {
+                    tooltipText = "Save your current settings into " + activePresetName();
+                } else if (labels[i].equals("Save as New")) {
+                    tooltipText = "Save your current settings as a new preset";
+                }
+            }
+        }
+    }
+
+    private void renderPresetList(DrawContext g, int mouseX, int mouseY) {
+        int[] list = presetListBounds();
+        List<PresetManager.Preset> presets = PresetManager.presets();
+        presetScroll = MathHelper.clamp(presetScroll, 0.0f, presetListMaxScroll());
+        g.enableScissor(list[0], list[1], list[0] + list[2], list[1] + list[3]);
+        String active = activePresetName();
+        boolean modified = presetModified();
+        for (int i = 0; i < presets.size(); i++) {
+            PresetManager.Preset preset = presets.get(i);
+            int y = list[1] + i * PRESET_ROW_H - Math.round(presetScroll);
+            if (y + PRESET_ROW_H < list[1] || y > list[1] + list[3]) {
+                continue;
+            }
+            int[] row = {list[0], y, list[2], PRESET_ROW_H - 2};
+            boolean inList = mouseY >= list[1] && mouseY <= list[1] + list[3];
+            boolean over = inList && contains(row, mouseX, mouseY);
+            boolean isActive = preset.name.equalsIgnoreCase(active);
+            float hover = animate("preset-row:" + preset.name, over);
+            pillFill(g, row[0], row[1], row[2], row[3], blend(isActive ? CARD_HOVER : CARD, CARD_HOVER, hover));
+            if (isActive) {
+                g.fill(row[0], row[1] + 4, row[0] + 2, row[1] + row[3] - 4, ACCENT);
+            }
+            int[] del = presetDeleteBounds(row);
+            int[] ren = presetRenameBounds(row);
+            String label = preset.name + (isActive && modified ? " *" : "");
+            textNS(g, trimmedDesc(label, ren[0] - row[0] - 14), row[0] + 8, row[1] + 5, isActive ? TEXT_MAIN : TEXT_DIM);
+
+            boolean overRen = inList && contains(ren, mouseX, mouseY);
+            boolean overDel = inList && contains(del, mouseX, mouseY);
+            int rc = overRen ? ACCENT_HOVER : (over ? TEXT_DIM : TEXT_FAINT);
+            // Pencil: a short diagonal with a tip.
+            for (int k = 0; k < 6; k++) {
+                g.fill(ren[0] + 3 + k, ren[1] + 9 - k, ren[0] + 5 + k, ren[1] + 10 - k, rc);
+            }
+            g.fill(ren[0] + 2, ren[1] + 10, ren[0] + 4, ren[1] + 11, rc);
+            int dc = overDel ? DANGER_HOVER : (over ? DANGER : TEXT_FAINT);
+            for (int k = 0; k < 6; k++) {
+                g.fill(del[0] + 3 + k, del[1] + 3 + k, del[0] + 4 + k, del[1] + 4 + k, dc);
+                g.fill(del[0] + 8 - k, del[1] + 3 + k, del[0] + 9 - k, del[1] + 4 + k, dc);
+            }
+            if (overRen) {
+                tooltipText = "Rename " + preset.name;
+            } else if (overDel) {
+                tooltipText = "Delete " + preset.name;
+            } else if (over) {
+                tooltipText = isActive ? (modified ? "Current preset (changed since it was saved)" : "Current preset")
+                    : "Switch to " + preset.name;
+            }
+        }
+        g.disableScissor();
+        if (presets.isEmpty()) {
+            textNS(g, "No presets yet. Click Save as New.", list[0] + 4, list[1] + 6, TEXT_FAINT);
+        }
+        String count = presets.size() == 1 ? "1 preset" : presets.size() + " presets";
+        textNS(g, count, presetsBounds()[0] + 12, presetsBounds()[1] + presetsBounds()[3] - 21, TEXT_FAINT);
+    }
+
+    private int[] presetDeleteBounds(int[] row) {
+        return new int[]{row[0] + row[2] - 18, row[1] + 3, 12, 12};
+    }
+
+    private int[] presetRenameBounds(int[] row) {
+        return new int[]{row[0] + row[2] - 34, row[1] + 3, 12, 12};
+    }
+
+    private boolean presetsClick(double mx, double my) {
+        String[] labels = presetButtonLabels();
+        for (int i = 0; i < labels.length; i++) {
+            if (contains(presetButton(i, labels[i]), mx, my)) {
+                playClick();
+                presetAction(labels[i]);
+                return true;
+            }
+        }
+        if (presetMode == PresetMode.LIST) {
+            int[] list = presetListBounds();
+            if (contains(list, mx, my)) {
+                List<PresetManager.Preset> presets = PresetManager.presets();
+                int index = (int) Math.floor((my - list[1] + presetScroll) / PRESET_ROW_H);
+                if (index >= 0 && index < presets.size()) {
+                    PresetManager.Preset preset = presets.get(index);
+                    int[] row = {list[0], list[1] + index * PRESET_ROW_H - Math.round(presetScroll), list[2], PRESET_ROW_H - 2};
+                    playClick();
+                    if (contains(presetDeleteBounds(row), mx, my)) {
+                        setPresetMode(PresetMode.CONFIRM_DELETE, preset.name);
+                    } else if (contains(presetRenameBounds(row), mx, my)) {
+                        setPresetMode(PresetMode.NAME_RENAME, preset.name);
+                    } else {
+                        requestSwitch(preset.name);
+                    }
+                }
+                return true;
+            }
+            if (!contains(presetsBounds(), mx, my)) {
+                // Clicking outside the list closes it.
+                closePresets();
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean presetsKey(KeyInput input) {
+        int key = input.key();
+        if (key == GLFW.GLFW_KEY_ESCAPE) {
+            presetBack();
+            return true;
+        }
+        if (key == GLFW.GLFW_KEY_ENTER || key == GLFW.GLFW_KEY_KP_ENTER) {
+            String[] labels = presetButtonLabels();
+            if (presetMode != PresetMode.LIST) {
+                presetAction(labels[0]);
+            }
+            return true;
+        }
+        return super.keyPressed(input);
+    }
+
+    // Esc and Cancel: back to the list, or close when there is nothing to go back to.
+    private void presetBack() {
+        if (presetMode == PresetMode.LIST || PresetManager.presets().isEmpty()) {
+            closePresets();
+        } else {
+            setPresetMode(PresetMode.LIST, "");
+        }
+    }
+
+    private void presetAction(String label) {
+        switch (label) {
+            case "Close", "Cancel" -> presetBack();
+            case "Save as New" -> setPresetMode(PresetMode.NAME_NEW, "");
+            case "Update" -> {
+                String name = activePresetName();
+                if (!name.isEmpty()) {
+                    PresetManager.put(name, working);
+                }
+            }
+            case "Save" -> {
+                if (presetField == null) {
+                    return;
+                }
+                String name = PresetManager.cleanName(presetField.getText());
+                String problem = PresetManager.nameProblem(name, presetMode == PresetMode.NAME_RENAME ? presetTarget : null);
+                if (problem != null) {
+                    presetError = problem;
+                    return;
+                }
+                if (presetMode == PresetMode.NAME_RENAME) {
+                    boolean wasActive = presetTarget.equalsIgnoreCase(activePresetName());
+                    PresetManager.rename(presetTarget, name);
+                    if (wasActive) {
+                        activePreset = name;
+                    }
+                    setPresetMode(PresetMode.LIST, "");
+                } else {
+                    PresetManager.put(name, working);
+                    activePreset = name;
+                    closePresets();
+                }
+            }
+            case "Switch" -> applyPreset(presetTarget);
+            case "Delete" -> {
+                if (presetTarget.equalsIgnoreCase(activePresetName())) {
+                    activePreset = "";
+                }
+                PresetManager.delete(presetTarget);
+                if (PresetManager.presets().isEmpty()) {
+                    closePresets();
+                } else {
+                    setPresetMode(PresetMode.LIST, "");
+                }
+            }
+            default -> {
+            }
+        }
+    }
+
+    // Switching away from settings that are not saved in any preset asks first.
+    private void requestSwitch(String name) {
+        PresetManager.Preset target = PresetManager.find(name);
+        if (target == null) {
+            return;
+        }
+        if (target.name.equalsIgnoreCase(activePresetName()) && !presetModified()) {
+            closePresets();
+            return;
+        }
+        boolean savedSomewhere = false;
+        for (PresetManager.Preset preset : PresetManager.presets()) {
+            if (PresetManager.same(working, preset.settings)) {
+                savedSomewhere = true;
+                break;
+            }
+        }
+        if (savedSomewhere) {
+            applyPreset(target.name);
+        } else {
+            setPresetMode(PresetMode.CONFIRM_SWITCH, target.name);
+        }
+    }
+
+    // Loads a preset into the screen. Like every other change, it is kept when you press Save.
+    private void applyPreset(String name) {
+        PresetManager.Preset preset = PresetManager.find(name);
+        if (preset == null) {
+            setPresetMode(PresetMode.LIST, "");
+            return;
+        }
+        working.copyFrom(preset.settings);
+        working.normalize();
+        rainbowNames.clear();
+        for (String player : TeamNames.split(working.rainbowSpecificPlayers)) {
+            TeamNames.add(rainbowNames, player);
+        }
+        activePreset = preset.name;
+        closePresets();
+        rebuildRows();
+    }
+
 
     // ===== Helpers =====
 
@@ -1668,7 +2394,10 @@ public class CustomConfigScreen extends Screen {
                 g.fill(infoBox[0] + 4, infoBox[1] + 4, infoBox[0] + 6, infoBox[1] + 8, glyph);
 
                 if (overInfo) {
-                    tooltipLines = textRenderer.wrapLines(Text.literal(info(tile)), 220);
+                    // Minecraft tooltips leave a gap under the first line, so make that line a title.
+                    tooltipLines = new ArrayList<>();
+                    tooltipLines.add(Text.literal(title(tile)).asOrderedText());
+                    tooltipLines.addAll(textRenderer.wrapLines(Text.literal(info(tile)), 220));
                 } else if (overTile) {
                     tooltipText = "Open " + title(tile) + " settings";
                 }
@@ -1893,6 +2622,270 @@ public class CustomConfigScreen extends Screen {
             return true;
         }
     }
+
+    // ===== Hitboxes tab rows =====
+
+    // The color a section's hitboxes get, for the little dots and swatches.
+    private int sectionDisplayColor(HitboxSection section) {
+        if (section == HitboxSection.PROJECTILES) {
+            return working.rainbowProjectiles ? rainbowColor() : (0xFF000000 | working.projectilesColor);
+        }
+        int color = working.sectionColor(section);
+        if (color == ModConfig.SAME_AS_MAIN) {
+            return working.rainbowMain ? rainbowColor() : (0xFF000000 | working.hitboxMainColor);
+        }
+        return 0xFF000000 | color;
+    }
+
+    // Section title with a bigger font, its on/off switch, a reset button and a color swatch.
+    // section == null is the Special section (no switch, no color).
+    private class HitboxSectionRow extends Row {
+        final HitboxSection section;
+
+        HitboxSectionRow(HitboxSection section) {
+            super(section == null ? "Special" : section.title,
+                section == null ? "Quick filters for common setups" : section.subtitle);
+            this.section = section;
+        }
+
+        @Override
+        int height() {
+            return 26;
+        }
+
+        boolean on() {
+            return section == null || working.isSectionShown(section);
+        }
+
+        int[] switchBounds(int x, int y, int w) {
+            return new int[]{x + w - 32, y + 8, 22, 12};
+        }
+
+        int[] resetIconBounds(int x, int y, int w) {
+            return new int[]{x + w - (section == null ? 26 : 54), y + 7, 14, 14};
+        }
+
+        int[] swatchBounds(int x, int y, int w) {
+            return new int[]{x + w - 74, y + 7, 14, 14};
+        }
+
+        @Override
+        void render(DrawContext g, int x, int y, int w, int mouseX, int mouseY, boolean hovered, float hover) {
+            float onAnim = animate("section-on:" + label, on());
+            int titleColor = blend(TEXT_FAINT, TEXT_MAIN, onAnim);
+
+            g.getMatrices().pushMatrix();
+            g.getMatrices().translate(x + 2, y + 9);
+            g.getMatrices().scale(1.25f, 1.25f);
+            g.drawTextWithShadow(textRenderer, label, 0, 0, titleColor);
+            g.getMatrices().popMatrix();
+            int titleRight = x + 2 + Math.round(textRenderer.getWidth(label) * 1.25f);
+
+            String count;
+            if (section == null) {
+                count = "";
+            } else if (!on()) {
+                count = "Off";
+            } else {
+                int total = 0;
+                int shown = 0;
+                for (EntityFilter.Entry entry : EntityFilter.entries()) {
+                    if (entry.section() == section) {
+                        total++;
+                        if (working.isEntityShown(entry.id())) {
+                            shown++;
+                        }
+                    }
+                }
+                count = shown + "/" + total;
+            }
+            if (!count.isEmpty()) {
+                textNS(g, count, titleRight + 6, y + 11, on() ? TEXT_FAINT : DANGER);
+            }
+
+            int lineX = titleRight + 6 + (count.isEmpty() ? 0 : textRenderer.getWidth(count) + 6);
+            int lineRight = (section == null ? resetIconBounds(x, y, w)[0] : swatchBounds(x, y, w)[0]) - 6;
+            if (lineRight > lineX) {
+                g.fill(lineX, y + 14, lineRight, y + 15, HAIRLINE);
+            }
+
+            // Reset button: a round arrow.
+            int[] r = resetIconBounds(x, y, w);
+            boolean overReset = contains(r, mouseX, mouseY);
+            float rh = animate("section-reset:" + label, overReset);
+            if (rh > 0.02f) {
+                pillFill(g, r[0], r[1], r[2], r[3], blend(PANEL_BG, CARD_HOVER, rh));
+            }
+            renderResetIcon(g, r[0] + 3, r[1] + 3, blend(TEXT_FAINT, DANGER_HOVER, rh));
+            if (overReset) {
+                tooltipText = section == null ? "Reset the Special toggles"
+                    : "Reset " + label + ": switch on, default color and every toggle in it";
+            }
+
+            if (section != null) {
+                int[] s = swatchBounds(x, y, w);
+                boolean overSwatch = contains(s, mouseX, mouseY);
+                int swatch = sectionDisplayColor(section);
+                if (!on()) {
+                    swatch = blend(swatch, PANEL_BG, 0.55f);
+                }
+                pillFill(g, s[0], s[1], s[2], s[3], swatch);
+                g.drawStrokedRectangle(s[0], s[1], s[2], s[3], overSwatch ? ACCENT : 0x38FFFFFF);
+                boolean sameAsMain = section != HitboxSection.PROJECTILES && working.sectionColor(section) == ModConfig.SAME_AS_MAIN;
+                if (sameAsMain) {
+                    // A small "=" marks "same as the main color".
+                    int mark = (swatch & 0x00FFFFFF) > 0x00A0A0A0 ? 0xAA000000 : 0xAAFFFFFF;
+                    g.fill(s[0] + 4, s[1] + 5, s[0] + 10, s[1] + 6, mark);
+                    g.fill(s[0] + 4, s[1] + 8, s[0] + 10, s[1] + 9, mark);
+                }
+                if (overSwatch) {
+                    if (section == HitboxSection.PROJECTILES) {
+                        tooltipText = "Projectiles color (same as in the Colors tab). Click to change.";
+                    } else if (sameAsMain) {
+                        tooltipText = "Uses the main hitbox color. Click to give " + label + " their own color.";
+                    } else {
+                        tooltipText = label + " color. Click to change, or reset the section to use the main color.";
+                    }
+                }
+
+                int[] sw = switchBounds(x, y, w);
+                float p = animate("section-switch:" + label, on());
+                pillFill(g, sw[0], sw[1], sw[2], sw[3], blend(TRACK_OFF, ACCENT, p));
+                g.getMatrices().pushMatrix();
+                g.getMatrices().translate(p * 10.0f, 0.0f);
+                pillFill(g, sw[0] + 2, sw[1] + 2, 8, 8, KNOB);
+                g.getMatrices().popMatrix();
+                if (contains(new int[]{sw[0] - 2, sw[1] - 3, sw[2] + 4, sw[3] + 6}, mouseX, mouseY)) {
+                    tooltipText = on() ? "Turn off every " + label + " hitbox" : "Turn " + label + " hitboxes back on";
+                }
+            }
+        }
+
+        @Override
+        void renderControls(DrawContext g, int x, int y, int w, int mouseX, int mouseY, boolean hovered) {
+        }
+
+        @Override
+        boolean mouseClicked(double mx, double my, int x, int y, int w) {
+            if (contains(resetIconBounds(x, y, w), mx, my)) {
+                playClick();
+                if (section == null) {
+                    working.resetSpecial();
+                } else {
+                    working.resetSection(section, EntityFilter.idsIn(section));
+                }
+                return true;
+            }
+            if (section == null) {
+                return false;
+            }
+            int[] sw = switchBounds(x, y, w);
+            if (contains(new int[]{sw[0] - 2, sw[1] - 3, sw[2] + 4, sw[3] + 6}, mx, my)) {
+                playClick();
+                working.setSectionShown(section, !working.isSectionShown(section));
+                return true;
+            }
+            if (contains(swatchBounds(x, y, w), mx, my)) {
+                playClick();
+                int start = sectionDisplayColor(section) & 0xFFFFFF;
+                HitboxSection target = section;
+                client.setScreen(new ColorPickerScreen(CustomConfigScreen.this, Text.literal(label + " Color"),
+                    start, color -> working.setSectionColor(target, color)));
+                return true;
+            }
+            return false;
+        }
+    }
+
+    // 9x9 round arrow for the section reset buttons.
+    private void renderResetIcon(DrawContext g, int x, int y, int color) {
+        String[] art = {
+            "..xxx.x..",
+            ".x...xx..",
+            "x...xxx..",
+            "x........",
+            "x.......x",
+            "x.......x",
+            ".x.....x.",
+            "..xxxxx..",
+            "........."
+        };
+        for (int row = 0; row < art.length; row++) {
+            for (int col = 0; col < art[row].length(); col++) {
+                if (art[row].charAt(col) == 'x') {
+                    g.fill(x + col, y + row, x + col + 1, y + row + 1, color);
+                }
+            }
+        }
+    }
+
+    // One entity type with its on/off toggle. Greyed out while its section is off; the choice is kept.
+    private class EntityRow extends Row {
+        final EntityFilter.Entry entry;
+
+        EntityRow(EntityFilter.Entry entry) {
+            super(entry.name(), entry.id());
+            this.entry = entry;
+        }
+
+        @Override
+        int height() {
+            return 20;
+        }
+
+        @Override
+        void render(DrawContext g, int x, int y, int w, int mouseX, int mouseY, boolean hovered, float hover) {
+            boolean sectionOn = working.isSectionShown(entry.section());
+            float onAnim = animate("section-on:" + entry.section().title, sectionOn);
+            float dim = 0.6f * (1.0f - onAnim);
+
+            pillFill(g, x, y, w, height(), blend(blend(CARD, CARD_HOVER, hover), PANEL_BG, dim));
+            g.fill(x + 7, y + 8, x + 11, y + 12, blend(sectionDisplayColor(entry.section()), PANEL_BG, dim));
+
+            int nameColor = blend(TEXT_MAIN, TEXT_FAINT, 1.0f - onAnim);
+            int maxName = w - 60;
+            String name = trimmedDesc(label, maxName);
+            g.drawText(textRenderer, name, x + 17, y + 6, nameColor, false);
+            // Mod entities show which mod they come from.
+            int colon = entry.id().indexOf(':');
+            String namespace = colon > 0 ? entry.id().substring(0, colon) : "minecraft";
+            if (!namespace.equals("minecraft")) {
+                int tagX = x + 17 + textRenderer.getWidth(name) + 6;
+                String tag = trimmedDesc(namespace, Math.max(0, x + w - 40 - tagX));
+                textNS(g, tag, tagX, y + 6, blend(TEXT_FAINT, PANEL_BG, dim));
+            }
+
+            boolean shown = working.isEntityShown(entry.id());
+            float p = animate("entity:" + entry.id(), shown);
+            int px = x + w - 32;
+            int py = y + 4;
+            pillFill(g, px, py, 22, 12, blend(blend(TRACK_OFF, ACCENT, p), PANEL_BG, dim));
+            g.getMatrices().pushMatrix();
+            g.getMatrices().translate(p * 10.0f, 0.0f);
+            pillFill(g, px + 2, py + 2, 8, 8, blend(KNOB, PANEL_BG, dim));
+            g.getMatrices().popMatrix();
+
+            if (hovered) {
+                if (!sectionOn) {
+                    tooltipText = entry.section().title + " is off, so this hitbox is hidden. Your choice here is kept for when you turn it back on.";
+                } else if (!name.equals(label)) {
+                    tooltipText = label;
+                }
+            }
+        }
+
+        @Override
+        void renderControls(DrawContext g, int x, int y, int w, int mouseX, int mouseY, boolean hovered) {
+        }
+
+        @Override
+        boolean mouseClicked(double mx, double my, int x, int y, int w) {
+            playClick();
+            working.setEntityShown(entry.id(), !working.isEntityShown(entry.id()));
+            return true;
+        }
+    }
+
 
     private class InfoRow extends Row {
         InfoRow(String text) {

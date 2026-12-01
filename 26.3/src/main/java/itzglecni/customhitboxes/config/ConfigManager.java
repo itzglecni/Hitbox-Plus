@@ -22,8 +22,10 @@ public class ConfigManager {
             try (FileReader reader = new FileReader(source)) {
                 ModConfig loaded = GSON.fromJson(reader, ModConfig.class);
                 instance = loaded == null ? new ModConfig() : loaded;
+                int versionBefore = instance.configVersion;
                 instance.normalize();
-                if (source != FILE) {
+                // Settings from an older version were moved to their new place: write that down right away.
+                if (source != FILE || instance.configVersion != versionBefore) {
                     save();
                 }
             } catch (IOException e) {

@@ -1,23 +1,27 @@
 package itzglecni.customhitboxes.mixin;
 
 import itzglecni.customhitboxes.config.ConfigManager;
+import itzglecni.customhitboxes.config.HitboxSection;
 import itzglecni.customhitboxes.config.ModConfig;
 import itzglecni.customhitboxes.config.TeamNames;
+import itzglecni.customhitboxes.filter.EntityFilter;
+import itzglecni.customhitboxes.tracker.DrawnHitboxes;
 import itzglecni.customhitboxes.tracker.HitTracker;
 import itzglecni.customhitboxes.tracker.HoverPicker;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.render.DrawStyle;
+import net.minecraft.client.render.Frustum;
 import net.minecraft.client.render.debug.EntityHitboxDebugRenderer;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.EquipmentSlot;
 import net.minecraft.entity.player.PlayerEntity;
-import net.minecraft.entity.projectile.FireworkRocketEntity;
 import net.minecraft.entity.projectile.PersistentProjectileEntity;
 import net.minecraft.entity.projectile.ProjectileEntity;
 import net.minecraft.item.Items;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Vec3d;
+import net.minecraft.world.debug.DebugDataStore;
 import net.minecraft.world.debug.gizmo.GizmoDrawing;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -34,12 +38,24 @@ public class EntityRenderManagerMixin {
     // drawHitbox runs once per entity, so compute the attack targets once per frame here.
     private static Set<Entity> hoveredEntities = Set.of();
     private static Set<String> teamPlayers = Set.of();
+    private static Set<String> hidden = Set.of();
+    private static Frustum frustum;
+    private static double camX;
+    private static double camY;
+    private static double camZ;
 
     @Inject(method = "render", at = @At("HEAD"))
-    private void onRender(CallbackInfo ci) {
+    private void onRender(double cameraX, double cameraY, double cameraZ, DebugDataStore store, Frustum viewFrustum,
+                          float tickDelta, CallbackInfo ci) {
         hoveredEntities = HoverPicker.findAttackTargets(MinecraftClient.getInstance());
         ModConfig config = ConfigManager.getConfig();
         teamPlayers = config.teamColorEnabled ? TeamNames.lowerCaseSet(config.teamPlayers) : Set.of();
+        hidden = new HashSet<>(config.hiddenEntities);
+        frustum = viewFrustum;
+        camX = cameraX;
+        camY = cameraY;
+        camZ = cameraZ;
+        DrawnHitboxes.beginFrame();
     }
 
     @Inject(method = "drawHitbox", at = @At("HEAD"), cancellable = true)
@@ -57,6 +73,13 @@ public class EntityRenderManagerMixin {
             && !client.options.getPerspective().isFirstPerson();
         Set<String> rainbowSpecificPlayers = parseRainbowSpecificPlayers(config.rainbowSpecificPlayers);
 
+        // Minecraft's hitbox view already skips invisible entities. In 1.21.11 it has no visibility check of its
+        // own, so use the one Minecraft uses to decide whether to draw the entity itself.
+        if (entity != localPlayer && frustum != null && !isDrawnByMinecraft(client, entity, frustum, camX, camY, camZ)) {
+            ci.cancel();
+            return;
+        }
+
         if (!shouldRenderEntity(entity, localPlayer, config, allowSelfHitbox)) {
             ci.cancel();
             return;
@@ -64,6 +87,7 @@ public class EntityRenderManagerMixin {
 
         // Confirm a hit only after the target is actually in hurt state.
         HitTracker.confirmDamageState(entity);
+        DrawnHitboxes.add(entity.getId());
 
         int resolvedColor = resolveColor(entity, localPlayer, config, hoveredEntities, rainbowSpecificPlayers, teamPlayers);
         float lineWidth = resolveLineWidth(entity, localPlayer, config);
@@ -116,15 +140,8 @@ public class EntityRenderManagerMixin {
             return false;
         }
 
-        if (!config.renderProjectiles && entity instanceof ProjectileEntity) {
-            return false;
-        }
-
-        if (config.renderEntities && !(entity instanceof PlayerEntity) && !(entity instanceof ProjectileEntity)) {
-            return false;
-        }
-
-        if (config.noFireworkHitbox && entity instanceof FireworkRocketEntity) {
+        // Hitboxes tab: section switches, entity toggles and the Special toggles.
+        if (!EntityFilter.isShown(entity, config, hidden)) {
             return false;
         }
 
@@ -148,16 +165,31 @@ public class EntityRenderManagerMixin {
         return true;
     }
 
+    // Same rules Minecraft uses to decide whether to draw an entity at all (WorldRenderer.fillEntityRenderStates):
+    // render distance, entity distance, the camera's view and loaded chunk sections.
+    private static boolean isDrawnByMinecraft(MinecraftClient client, Entity entity, Frustum frustum, double camX, double camY, double camZ) {
+        if (!client.getEntityRenderDispatcher().shouldRender(entity, frustum, camX, camY, camZ)
+            && !entity.hasPassengerDeep(client.player)) {
+            return false;
+        }
+        net.minecraft.util.math.BlockPos pos = entity.getBlockPos();
+        return client.world.isOutOfHeightLimit(pos.getY()) || client.worldRenderer.isRenderingReady(pos);
+    }
+
     private static int resolveColor(Entity entity, PlayerEntity localPlayer, ModConfig config, Set<Entity> hoveredEntities,
                                     Set<String> rainbowSpecificPlayers, Set<String> teamPlayers) {
         int resolvedColor = useRainbowForEntity(entity, config.rainbowMain, rainbowSpecificPlayers)
             ? getRainbowColor()
             : config.hitboxMainColor;
 
-        if (entity instanceof ProjectileEntity) {
+        // Section color from the Hitboxes tab. Projectiles always use the Projectiles color.
+        HitboxSection section = EntityFilter.sectionOf(entity);
+        if (section == HitboxSection.PROJECTILES) {
             resolvedColor = useRainbowForEntity(entity, config.rainbowProjectiles, rainbowSpecificPlayers)
                 ? getRainbowColor()
                 : config.projectilesColor;
+        } else if (config.sectionColor(section) != ModConfig.SAME_AS_MAIN) {
+            resolvedColor = config.sectionColor(section);
         }
 
         // Team Color replaces the main color for players on your team list.
@@ -165,6 +197,11 @@ public class EntityRenderManagerMixin {
         int teamColor = config.rainbowTeam ? getRainbowColor() : config.teamColor;
         if (teammate) {
             resolvedColor = teamColor;
+        }
+
+        // Rainbow Players: the players on that list are always rainbow.
+        if (isRainbowPlayer(entity, rainbowSpecificPlayers)) {
+            resolvedColor = getRainbowColor();
         }
 
         // hoveredEntities = what a left click right now would hit, straight from Minecraft's attack logic.
@@ -210,16 +247,13 @@ public class EntityRenderManagerMixin {
         return config.hitboxWidth;
     }
 
+    // A rainbow switch in the Colors tab applies to every hitbox that uses that color.
     private static boolean useRainbowForEntity(Entity entity, boolean rainbowEnabled, Set<String> rainbowSpecificPlayers) {
-        if (!rainbowEnabled) {
-            return false;
-        }
+        return rainbowEnabled;
+    }
 
-        if (rainbowSpecificPlayers.isEmpty()) {
-            return true;
-        }
-
-        if (!(entity instanceof PlayerEntity player)) {
+    private static boolean isRainbowPlayer(Entity entity, Set<String> rainbowSpecificPlayers) {
+        if (rainbowSpecificPlayers.isEmpty() || !(entity instanceof PlayerEntity player)) {
             return false;
         }
 

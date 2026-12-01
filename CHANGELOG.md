@@ -2,6 +2,13 @@
 
 All notable changes to Hitbox+, newest first.
 
+## 1.4.0 (2026-12-01)
+
+* Added Hitboxes tab with per-entity toggles
+* Added presets
+* Fixed hitboxes showing for invisible entities and outside render distance
+* Small UI and bug fixes
+
 ## 1.3.1 (2026-11-11)
 
 * Moved the rainbow player list to its own card in the Players tab

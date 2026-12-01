@@ -26,6 +26,14 @@ public class CustomHitboxes implements ClientModInitializer {
 
     private static KeyBinding openConfigKey;
 
+    // Name of the key bound to open the config screen, or null when it is unbound.
+    public static String openConfigKeyName() {
+        if (openConfigKey == null || openConfigKey.isUnbound()) {
+            return null;
+        }
+        return openConfigKey.getBoundKeyLocalizedText().getString();
+    }
+
     @Override
     public void onInitializeClient() {
         ConfigManager.load();

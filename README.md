@@ -50,14 +50,17 @@ The live download count is on the [Modrinth project page](https://modrinth.com/m
 * **Team Color** gives your teammates their own color so you can find them in crowded fights
 * **Rainbow Players** picks which players get rainbow colors
 
-**Filters**
-* Players and projectiles only mode (hides mobs and animals)
-* Elytra only mode, so you only see players who are wearing an Elytra
-* Hide firework rockets and arrows stuck in the ground
+**Filters (Hitboxes tab)**
+* Turn the hitbox of every entity in the game on or off, with a search bar
+* Sections for players, projectiles, hostile mobs, passive mobs, vehicles and the rest, each with its own switch, color and reset button
+* Players and projectiles only, Elytra players only and hostile mobs only quick toggles
+* Hide arrows stuck in the ground
 * Stop drawing hitboxes after a set distance
+* Like vanilla, invisible entities and entities Minecraft isn't drawing get no hitbox
 
 **Easy to use**
-* Clean config screen with four tabs: Toggles, Sizing, Colors and Players
+* Clean config screen with five tabs: Toggles, Hitboxes, Sizing, Colors and Players
+* Presets: save your whole setup and switch between setups
 * Press `O` in game to open it, or open it from Mod Menu
 * `/hbteam` commands to manage your team from chat
 
@@ -166,19 +169,23 @@ src/main/java/itzglecni/customhitboxes/
 │   └── ClientPlayerInteractionManagerMixin.java  Records your attacks
 ├── tracker/
 │   ├── HoverPicker.java      Asks Minecraft what a click right now would hit
-│   └── HitTracker.java       Confirms which attacks really landed
-├── config/                   Settings, JSON saving and team name rules
+│   ├── HitTracker.java       Confirms which attacks really landed
+│   └── DrawnHitboxes.java    Which entities got a hitbox last frame (for tests)
+├── filter/                   Sorts every entity type into the Hitboxes tab sections
+├── config/                   Settings, presets, JSON saving and team name rules
 ├── command/                  The /hbteam client command
 └── gui/                      The config screen and color picker
 ```
 
-**Drawing.** On 26.x the mod hooks into `EntityHitboxDebugRenderer.emitGizmos`, cancels the vanilla pass, and draws its own boxes and lines through Minecraft's gizmo system. Entities outside your view or past your distance limit are skipped before any drawing happens, and positions are smoothed with the frame's partial tick so boxes never jitter. On 1.21.11 the same idea is done through the older `render` and `drawHitbox` methods.
+**Drawing.** On 26.x the mod hooks into `EntityHitboxDebugRenderer.emitGizmos`, cancels the vanilla pass, and draws its own boxes and lines through Minecraft's gizmo system. Like vanilla, invisible entities and entities Minecraft isn't drawing (outside render or entity distance) get no hitbox, and entities past your distance limit or switched off in the Hitboxes tab are skipped before any drawing happens, and positions are smoothed with the frame's partial tick so boxes never jitter. On 1.21.11 the same idea is done through the older `render` and `drawHitbox` methods.
 
 **Hover.** `HoverPicker` doesn't use its own raycast. It calls the same methods Minecraft uses when you left click, so the green hover color always matches what your attack would actually hit, including spears that pierce through several entities.
 
 **Hits.** When you attack, `HitTracker` remembers the target for a short moment. The hit color only shows if that entity actually takes damage inside that window, so missed swings and blocked hits don't flash red.
 
-**Config.** Settings are saved to `config/hitboxesplus.json`. Every value is checked and clamped when it loads, so a broken file can't crash the game. Older `customhitboxes.json` files are moved over automatically.
+**Config.** Settings are saved to `config/hitboxesplus.json`. Every value is checked and clamped when it loads, so a broken file can't crash the game. Older `customhitboxes.json` files are moved over automatically. Presets are saved to `config/hitboxesplus_presets.json`.
+
+**Entity list.** The Hitboxes tab reads every entity type from the game's own registry, so each Minecraft version shows exactly its own entities, including ones added by other mods.
 
 <br>
 
