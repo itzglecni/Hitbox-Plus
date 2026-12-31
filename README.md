@@ -9,7 +9,7 @@
 
 <a href="https://modrinth.com/mod/hitbox-plus"><img src="https://img.shields.io/modrinth/dt/hitbox-plus?style=for-the-badge&logo=modrinth&logoColor=white&label=Downloads&color=1bd96a" alt="Modrinth downloads"></a>
 <a href="https://fabricmc.net/"><img src="https://img.shields.io/badge/Loader-Fabric-30363d?style=for-the-badge" alt="Fabric"></a>
-<a href="https://modrinth.com/mod/hitbox-plus/versions"><img src="https://img.shields.io/badge/Minecraft-1.21.11%20%7C%2026.1%20%7C%2026.2%20%7C%2026.3-30363d?style=for-the-badge" alt="Minecraft versions"></a>
+<a href="https://modrinth.com/mod/hitbox-plus/versions"><img src="https://img.shields.io/badge/Minecraft-1.21.11%20%7C%2026.1%20%7C%2026.2%20%7C%2026.3%20%7C%2026.4-30363d?style=for-the-badge" alt="Minecraft versions"></a>
 <a href="LICENSE"><img src="https://img.shields.io/github/license/ItzzWater/Hitbox-Plus?style=for-the-badge&color=30363d" alt="License"></a>
 
 <h3>
@@ -116,6 +116,7 @@ Each Minecraft version lives in its own folder, and each folder is a complete Gr
 | [`26.1/`](26.1) | 26.1, 26.1.1, 26.1.2 | 25 | 0.19.2 | 0.146.1+26.1.2 | Official (Mojang) |
 | [`26.2/`](26.2) | 26.2 | 25 | 0.19.3 | 0.152.2+26.2 | Official (Mojang) |
 | [`26.3/`](26.3) | 26.3 | 25 | 0.19.5 | 0.161.0+26.3 | Official (Mojang) |
+| [`26.4/`](26.4) | 26.4, 26.4.1 | 25 | 0.20.1 | 0.170.1+26.4.1 | Official (Mojang) |
 
 The exact Cloth Config and Mod Menu versions for each folder are in its `gradle.properties`.
 
@@ -141,7 +142,7 @@ You need **Git** and a **JDK**. Use JDK 25 for the 26.x folders and JDK 21 or ne
 
 ```bash
 git clone https://github.com/ItzzWater/Hitbox-Plus.git
-cd Hitbox-Plus/26.3
+cd Hitbox-Plus/26.4
 ./gradlew build
 ```
 
@@ -197,6 +198,7 @@ Hitbox-Plus/
 ├── 26.1/          Source for Minecraft 26.1.x
 ├── 26.2/          Source for Minecraft 26.2
 ├── 26.3/          Source for Minecraft 26.3
+├── 26.4/          Source for Minecraft 26.4.x
 ├── .github/       Build workflow, issue templates and screenshots
 ├── CHANGELOG.md
 ├── CONTRIBUTING.md

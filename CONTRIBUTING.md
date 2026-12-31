@@ -13,7 +13,7 @@ Open an [issue](https://github.com/ItzzWater/Hitbox-Plus/issues/new/choose) and 
 
 ## How the code is organized
 
-Every supported Minecraft version has its own folder (`1.21.11`, `26.1`, `26.2`, `26.3`). Each folder is a complete Gradle project with the same features, adapted to that version's code.
+Every supported Minecraft version has its own folder (`1.21.11`, `26.1`, `26.2`, `26.3`, `26.4`). Each folder is a complete Gradle project with the same features, adapted to that version's code.
 
 * The 26.x folders use Mojang's official names, so their code looks almost the same
 * `1.21.11` uses Yarn names, so classes and methods are called differently there (for example `MultiPlayerGameMode` is `ClientPlayerInteractionManager`)
@@ -23,7 +23,7 @@ When you change a feature, please make the same change in every version folder. 
 ## Building and testing
 
 ```bash
-cd 26.3
+cd 26.4
 ./gradlew build      # builds the jar into build/libs
 ./gradlew runClient  # starts Minecraft with the mod loaded
 ```

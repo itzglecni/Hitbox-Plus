@@ -11,6 +11,7 @@ body:
         - "26.1.x"
         - "26.2"
         - "26.3"
+        - "26.4.x"
     validations:
       required: true
   - type: input

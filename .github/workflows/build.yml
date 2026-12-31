@@ -25,6 +25,8 @@ jobs:
             java: "25"
           - version: "26.3"
             java: "25"
+          - version: "26.4"
+            java: "25"
     defaults:
       run:
         working-directory: ${{ matrix.version }}
